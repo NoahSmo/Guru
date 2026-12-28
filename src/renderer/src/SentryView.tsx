@@ -57,6 +57,8 @@ export function SentryView({ status, linear, projects, defaultProjectId, slot, o
   const lang = useLang()
   const [sentryProjects, setSentryProjects] = useState<SentryProject[] | null>(null)
   const [projectId, setProjectId] = useState<string | null>(null)
+  const [environments, setEnvironments] = useState<string[]>([])
+  const [environment, setEnvironment] = useState('')
   const [issues, setIssues] = useState<SentryIssue[] | null>(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
@@ -68,6 +70,7 @@ export function SentryView({ status, linear, projects, defaultProjectId, slot, o
   useEffect(() => {
     if (!status.connected) return
     window.api.sentryProjects().then(setSentryProjects, (err) => setError(cleanError(err)))
+    window.api.sentryEnvironments().then(setEnvironments, (err) => setError(cleanError(err)))
   }, [status.connected, reload])
 
   useEffect(() => {
@@ -76,14 +79,14 @@ export function SentryView({ status, linear, projects, defaultProjectId, slot, o
     setIssues(null)
     setOpenId(null)
     setError('')
-    window.api.sentryIssues(projectId ?? undefined).then(
+    window.api.sentryIssues(projectId ?? undefined, environment || undefined).then(
       (list) => !stale && setIssues(list),
       (err) => !stale && setError(cleanError(err))
     )
     return () => {
       stale = true
     }
-  }, [status.connected, projectId, reload])
+  }, [status.connected, projectId, environment, reload])
 
   if (!status.connected) {
     return (
@@ -173,6 +176,25 @@ export function SentryView({ status, linear, projects, defaultProjectId, slot, o
               ))}
             </div>
           )}
+          {environments.length > 0 && (
+            <label className="issues-sort">
+              {t.sentryView.environment}
+              <select
+                value={environment}
+                onChange={(e) => {
+                  setEnvironment(e.target.value)
+                  setLevels([])
+                }}
+              >
+                <option value="">{t.sentryView.allEnvironments}</option>
+                {environments.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="issues-sort">
             {t.sentryView.sortBy}
             <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
@@ -224,7 +246,7 @@ export function SentryView({ status, linear, projects, defaultProjectId, slot, o
           })}
           {issues && !shown.length && !error && (
             <div className="issues-empty">
-              <p>{issues.length ? t.sentryView.noMatch : t.sentry.noIssues}</p>
+              <p>{issues.length || environment ? t.sentryView.noMatch : t.sentry.noIssues}</p>
             </div>
           )}
           {!issues && !error && <p className="hint linear-hint">{t.sentry.loading}</p>}

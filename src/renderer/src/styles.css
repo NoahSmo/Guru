@@ -2721,6 +2721,10 @@ input.mono {
   white-space: nowrap;
 }
 
+.issues-sort + .issues-sort {
+  margin-left: 0;
+}
+
 .issues-sort select {
   width: auto;
   padding: 3px 6px;
