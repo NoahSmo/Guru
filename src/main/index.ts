@@ -893,7 +893,8 @@ function registerIpc(): void {
     writeSettings({ sentry: null })
   })
   ipcMain.handle('sentry:projects', () => sentry.projects())
-  ipcMain.handle('sentry:issues', (_e, projectId?: string) => sentry.issues(projectId))
+  ipcMain.handle('sentry:environments', () => sentry.environments())
+  ipcMain.handle('sentry:issues', (_e, projectId?: string, environment?: string) => sentry.issues(projectId, environment))
   ipcMain.handle('sentry:eventDetails', (_e, issueId: string) => sentry.eventDetails(issueId))
   ipcMain.handle('crashReporting:get', () => normalizeCrashReporting(readSettings().crashReporting))
   ipcMain.handle('crashReporting:set', (_e, settings: CrashReportingSettings) =>

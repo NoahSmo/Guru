@@ -98,10 +98,17 @@ export class SentryClient {
     return data.map(({ id, slug, name }) => ({ id, slug, name }))
   }
 
+  /** Names of the organisation's visible environments; events sent without one are listed under an empty name, left out. */
+  async environments(): Promise<string[]> {
+    const data = await this.request<{ name: string }[]>(`/organizations/${this.org()}/environments/`)
+    return data.map((e) => e.name).filter(Boolean).sort((a, b) => a.localeCompare(b))
+  }
+
   /** Unresolved issues, newest activity first; of one project when given, else of all the member's projects. */
-  async issues(projectId?: string): Promise<SentryIssue[]> {
+  async issues(projectId?: string, environment?: string): Promise<SentryIssue[]> {
     const params = new URLSearchParams({ query: 'is:unresolved', sort: 'date', limit: '50' })
     if (projectId) params.set('project', projectId)
+    if (environment) params.set('environment', environment)
     const data = await this.request<RawIssue[]>(`/organizations/${this.org()}/issues/?${params}`)
     return data.map(toIssue)
   }

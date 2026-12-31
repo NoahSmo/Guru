@@ -1041,8 +1041,10 @@ export interface Api {
   sentryConnect(input: SentryConnectInput): Promise<SentryStatus>
   sentryDisconnect(): Promise<void>
   sentryProjects(): Promise<SentryProject[]>
-  /** Unresolved issues, of one Sentry project or of all the organisation's. */
-  sentryIssues(projectId?: string): Promise<SentryIssue[]>
+  /** Names of the organisation's environments. */
+  sentryEnvironments(): Promise<string[]>
+  /** Unresolved issues, of one Sentry project or of all the organisation's, in one environment or in all. */
+  sentryIssues(projectId?: string, environment?: string): Promise<SentryIssue[]>
   sentryEventDetails(issueId: string): Promise<SentryEventDetails>
   /** Takes effect after a restart. */
   getCrashReporting(): Promise<CrashReportingSettings>

@@ -54,6 +54,20 @@ describe('SentryClient', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok')
   })
 
+  it('lists named environments and filters issues by one', async () => {
+    const listed = respond([{ id: '1', name: 'staging' }, { id: '2', name: '' }, { id: '3', name: 'production' }])
+    const client = new SentryClient(() => access, undefined, listed as unknown as typeof fetch)
+    expect(await client.environments()).toEqual(['production', 'staging'])
+
+    const fetchImpl = respond([])
+    const issues = new SentryClient(() => access, undefined, fetchImpl as unknown as typeof fetch)
+    await issues.issues(undefined, 'pre prod')
+    await issues.issues('9')
+    const urls = (fetchImpl.mock.calls as unknown as [string][]).map(([url]) => new URL(url).searchParams)
+    expect(urls[0].get('environment')).toBe('pre prod')
+    expect(urls[1].has('environment')).toBe(false)
+  })
+
   it('explains an unreachable host', async () => {
     const down = vi.fn(async () => {
       throw new TypeError('fetch failed')
