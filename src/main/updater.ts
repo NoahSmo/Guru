@@ -13,6 +13,7 @@ import {
   GITHUB_REPO,
   LEGACY_SLUG,
   LINUX_INSTALL_COMMAND,
+  WINDOWS_UPDATE_COMMAND,
   type UpdateAsset,
   type UpdateInfo,
   type UpdateInstallMode,
@@ -57,6 +58,7 @@ export async function checkForUpdate(
 
 /** Command that updates a copy installed by hand. */
 export function manualUpdateCommand(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return WINDOWS_UPDATE_COMMAND
   return platform === 'linux' ? LINUX_INSTALL_COMMAND : `brew upgrade --cask ${BREW_CASK}`
 }
 

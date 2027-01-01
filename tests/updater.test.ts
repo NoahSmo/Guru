@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { brewScript, checkForUpdate, detectInstallMode, downloadAsset, macSwapScript, pickAsset, type InstallEnv } from '../src/main/updater'
+import { brewScript, checkForUpdate, detectInstallMode, downloadAsset, macSwapScript, manualUpdateCommand, pickAsset, type InstallEnv } from '../src/main/updater'
 import { isNewer } from '../src/shared/version'
 
 describe('isNewer', () => {
@@ -121,6 +121,14 @@ describe('detectInstallMode', () => {
     expect(detectInstallMode(env({ ...linux, execPath: '/opt/Guru/baton' }))).toEqual({ mode: 'linux-pkg', packager: 'deb' })
     expect(detectInstallMode(env({ ...linux, execPath: '/opt/Guru/baton', has: (p) => p !== 'apt-get' })).packager).toBe('rpm')
     expect(detectInstallMode(env({ ...linux, execPath: '/opt/Guru/baton', has: () => false })).mode).toBe('manual')
+  })
+})
+
+describe('manualUpdateCommand', () => {
+  it('fits the platform', () => {
+    expect(manualUpdateCommand('darwin')).toContain('brew')
+    expect(manualUpdateCommand('linux')).toContain('install.sh')
+    expect(manualUpdateCommand('win32')).toMatch(/^start https:.*\/releases\/latest$/)
   })
 })
 

@@ -20,6 +20,8 @@ export const GITHUB_REPO = 'NoahSmo/Guru'
 export const BREW_CASK = 'noahsmo/tap/guru'
 /** Installs or upgrades the app on Linux. */
 export const LINUX_INSTALL_COMMAND = `curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | sh`
+/** Opens the page to download the installer from, in both cmd and PowerShell. */
+export const WINDOWS_UPDATE_COMMAND = `start https://github.com/${GITHUB_REPO}/releases/latest`
 
 /** The app's icon: the hooded guru in 32-, 16- or 8-bit, or the pixel-art stick from the Baton days. The first is the default. */
 export const APP_ICONS = ['guru-32', 'guru-16', 'guru-8', 'classic'] as const

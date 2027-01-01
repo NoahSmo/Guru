@@ -9,6 +9,7 @@ npm test            # unit tests (vitest)
 npm run typecheck
 npm run dist        # build Guru-<version>.zip in dist/ (on a Mac)
 npm run dist:linux  # build .deb, .rpm and .tar.gz in dist/ (on Linux)
+npm run dist:win    # build the installer in dist/ (on Windows)
 npm run icon        # regenerate the icons from build/guru-*/source.png and build/classic/icon.svg
 ```
 
@@ -42,7 +43,7 @@ The code calls an agent and its branch a *feature*. *Baton*, the app's former na
 
 ## Releasing
 
-Versions follow [semantic versioning](https://semver.org). A release is published on demand (Actions → Release → Run workflow) through [GitHub Actions](.github/workflows/release.yml): it runs the checks, builds the macOS zip and the Linux packages for x64 and arm64, creates the GitHub release and updates the Homebrew cask.
+Versions follow [semantic versioning](https://semver.org). A release is published on demand (Actions → Release → Run workflow) through [GitHub Actions](.github/workflows/release.yml): it runs the checks, builds the macOS zip, the Linux packages for x64 and arm64 and the Windows x64 installer, creates the GitHub release and updates the Homebrew cask.
 
 The version is the latest release plus one patch. For a minor or major release, raise `version` in `package.json` in your commit (`npm version 0.4.0 --no-git-tag-version`): when it is ahead of the latest release, that exact version is published. CI never commits back to `main`.
 
