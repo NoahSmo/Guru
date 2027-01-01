@@ -1,7 +1,7 @@
 name: Release
 
 # Run manually (Actions > Release > Run workflow) to publish a release: macOS zip,
-# Linux packages, GitHub release and Homebrew cask. The version comes from
+# Linux packages, Windows installer, GitHub release and Homebrew cask. The version comes from
 # scripts/ci-version.mjs. Typecheck and tests run on every push in ci.yml.
 on:
   workflow_dispatch:
@@ -141,8 +141,49 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
 
+  windows:
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      - run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
+      - run: npm ci
+      # node-pty comes with a prebuilt binary for Windows, so nothing is compiled.
+      - run: npm run dist:win
+      - name: Check the app holds its native parts
+        run: |
+          modules=dist/win-unpacked/resources/app/node_modules
+          test -f "$modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe"
+          cat > "$RUNNER_TEMP/pty.cjs" <<'EOF'
+          const pty = require(process.argv[2]).spawn('cmd.exe', ['/c', 'echo pty-ok'], {})
+          let output = ''
+          pty.onData((data) => (output += data))
+          pty.onExit(() => setTimeout(() => process.exit(output.includes('pty-ok') ? 0 : 1), 500))
+          setTimeout(() => process.exit(1), 20000)
+          EOF
+          ELECTRON_RUN_AS_NODE=1 dist/win-unpacked/Guru.exe "$RUNNER_TEMP/pty.cjs" "$PWD/$modules/node-pty"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Guru-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+          if-no-files-found: error
+
   publish:
-    needs: [version, check, macos, linux]
+    needs: [version, check, macos, linux, windows]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -159,6 +200,7 @@ jobs:
           test "$(ls artifacts/Guru-"$VERSION"-linux-* | wc -l)" -eq 6
           test -f "artifacts/Guru-$VERSION.zip"
           test -f "artifacts/Baton-$VERSION.zip"
+          test -f "artifacts/Guru-$VERSION-windows-x64-setup.exe"
       # Installs from before the rename pick their update by the old name; the packages themselves did not change.
       - name: Copy the Linux packages under the old name
         run: |

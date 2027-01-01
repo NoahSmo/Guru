@@ -9,7 +9,7 @@
 [![CI](https://github.com/NoahSmo/Guru/actions/workflows/ci.yml/badge.svg)](https://github.com/NoahSmo/Guru/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/NoahSmo/Guru?sort=semver)](https://github.com/NoahSmo/Guru/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
 
 [Install](#install) · [Quick start](#quick-start) · [Features](#features) · [Docs](#documentation) · [Contributing](CONTRIBUTING.md)
 
@@ -36,6 +36,8 @@ brew install --cask noahsmo/tap/guru
 ```sh
 curl -fsSL https://raw.githubusercontent.com/NoahSmo/Guru/main/install.sh | sh
 ```
+
+**Windows**, x64: download `Guru-<version>-windows-x64-setup.exe` from the [latest release](https://github.com/NoahSmo/Guru/releases/latest). It is not signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
 
 <details>
 <summary>Manual install and options</summary>
@@ -72,7 +74,7 @@ Guru checks for new versions and offers them in the status bar.
 4. Start another one. When a dot turns amber, that agent needs you: `⌘J` takes you there.
 5. Review the changes, then click **Ship** to commit, push and open the pull request.
 
-On Linux, use `Ctrl` instead of `⌘`. Settings lists every shortcut.
+On Linux and Windows, use `Ctrl` instead of `⌘`. Settings lists every shortcut.
 
 ## Features
 
@@ -83,7 +85,7 @@ On Linux, use `Ctrl` instead of `⌘`. Settings lists every shortcut.
 - **Your models, your presets**: set the model, effort and permissions per agent, and save combinations you reuse.
 - **Several Claude accounts**: assign projects to accounts, and let agents switch when one reaches its limit.
 - **Your Claude Code setup**: settings, `CLAUDE.md`, plugins, hooks, MCP servers and slash commands all work. Any conversation can move to the Claude Code CLI and back.
-- **Find anything**: `⌘K` for agents and actions, `⌘⇧K` to search every conversation (`Ctrl` on Linux).
+- **Find anything**: `⌘K` for agents and actions, `⌘⇧K` to search every conversation (`Ctrl` on Linux and Windows).
 
 ### Review and ship
 
@@ -112,9 +114,9 @@ Your projects and conversations are stored on your machine, in `~/.baton/`. Agen
 
 ## Limitations
 
-- No build for Windows or Intel Macs.
+- No build for Intel Macs or Windows on Arm.
 - The download is about 230 MB, because it bundles the Claude Code runtime.
-- Linux gets less testing than macOS.
+- Linux and Windows get less testing than macOS. On Windows, updates are installed by hand and automatic tests need a Unix shell.
 - Unsaved edits and open terminals do not survive quitting the app.
 
 ## Documentation
