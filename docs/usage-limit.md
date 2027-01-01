@@ -5,7 +5,7 @@ Every request an agent makes sends its whole conversation again. A conversation 
 | Lever | What it does |
 |---|---|
 | **Sonnet by default** | Pick another model per agent (Haiku, Opus, Opus Plan, Fable) when you need it. Opus uses the limit several times faster. New agents think at medium effort, whatever the effort your Claude settings default to. |
-| **A cap on agents at once** | **At once** in the status bar: 1, 2 (default), 3 or ∞. Extra messages are queued, and when the limit is hit the queue waits for the reset. |
+| **A cap on agents at once** | **At once** in the status bar: 1, 2 (default), 3 or ∞. Extra messages are queued, even across a restart. An agent left without an answer for a minute gives its slot to the next. When the limit is hit the queue waits for the reset. |
 | **No full price for picking up a conversation** | After an hour of quiet, a conversation over 60k tokens is summarised (`/compact`) before it is resumed, instead of being re-sent in full. |
 | **Summarise before it grows huge** | With a 1M window, Claude Code lets a conversation reach several hundred thousand tokens before summarising it, and each request reads all of it. **Settings › Token saver › Summarise past** (200k by default) summarises it much earlier. |
 | **Condensed command output** | With [RTK](https://github.com/rtk-ai/rtk) installed (`brew install rtk`), shell commands go through it and their output reaches the agent condensed. On by default, on every account. |

@@ -231,3 +231,31 @@ export function toolState(tool: ToolItem): 'running' | 'failed' | 'done' | 'orph
   if (!tool.result) return tool.orphaned ? 'orphaned' : 'running'
   return tool.result.isError ? 'failed' : 'done'
 }
+
+function sameItem(a: Item, b: Item): boolean {
+  if (a.type === 'tool' && b.type === 'tool') {
+    return a.seq === b.seq && a.input === b.input && a.orphaned === b.orphaned && a.result?.content === b.result?.content && a.result?.isError === b.result?.isError
+  }
+  const keys = Object.keys(a) as (keyof Item)[]
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => {
+      const x: unknown = a[key]
+      const y: unknown = b[key]
+      // A message without attachments gets a new empty list each time.
+      return x === y || (Array.isArray(x) && Array.isArray(y) && !x.length && !y.length)
+    })
+  )
+}
+
+/**
+ * Whether two blocks show the same thing. The transcript is built anew at every event,
+ * out of the same events: only the blocks that changed are worth rendering again.
+ */
+export function sameBlock(a: Block, b: Block): boolean {
+  if (a === b) return true
+  if (a.type === 'tools' || b.type === 'tools') {
+    return a.type === 'tools' && b.type === 'tools' && a.tools.length === b.tools.length && a.tools.every((tool, i) => sameItem(tool, b.tools[i]))
+  }
+  return sameItem(a, b)
+}

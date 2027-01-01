@@ -88,7 +88,9 @@ function setup(maxRunning = 1) {
       type: 'event',
       event: { kind: 'result', isError: false, interrupted: false, text: '', turnCostUsd: 0 }
     })
-  return { store, manager, add, finish, warnings, lifted, setMax: (n: number) => (max = n) }
+  /** The app started again on the same data. */
+  const restart = () => new Manager(store, join(dir, 'wt'), join(dir, 'att'), join(dir, 'trash'), {} as never, () => DICTS.en, () => max, sink)
+  return { store, manager, restart, add, finish, warnings, lifted, setMax: (n: number) => (max = n) }
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -346,6 +348,75 @@ describe('the queue', () => {
     const { manager, add } = setup(1)
     add('a')
     expect(() => manager.promoteQueued('a')).not.toThrow()
+  })
+
+  it('keeps its order and its messages across a restart', () => {
+    const { store, manager, restart, add, setMax } = setup(1)
+    for (const id of ['a', 'b', 'c']) add(id)
+    manager.send('a', 'go')
+    manager.send('b', 'one')
+    manager.send('b', 'two')
+    manager.send('c', 'go c')
+    manager.promoteQueued('c')
+    manager.shutdown()
+    sent.length = 0
+
+    setMax(2)
+    const next = restart()
+    expect(Object.fromEntries(next.getState().features.map((f) => [f.id, f.queuePosition]))).toEqual({ a: null, b: 2, c: 1 })
+    expect(sent).toEqual([])
+    next.startQueued()
+    expect(sent.map((s) => s.text)).toEqual(['go c', 'one', 'two'])
+    expect(store.loadQueue().size).toBe(0)
+  })
+
+  it('does not start agents while the app closes', async () => {
+    const { store, manager, add, finish } = setup(1)
+    add('a')
+    add('b')
+    manager.send('a', 'go')
+    manager.send('b', 'go')
+    manager.shutdown()
+    finish('a')
+    await flush()
+    expect(sent.map((s) => s.featureId)).toEqual(['a'])
+    expect([...store.loadQueue().keys()]).toEqual(['b'])
+  })
+
+  it('gives the slot of an agent left without an answer to the next, after a minute', () => {
+    vi.useFakeTimers()
+    try {
+      const { manager, add } = setup(1)
+      add('a')
+      add('b')
+      manager.send('a', 'go')
+      manager.send('b', 'go')
+      const ask = { type: 'event', event: { kind: 'permission_request', requestId: 'r', toolName: 'Bash', input: {} } } as never
+      const answer = { type: 'event', event: { kind: 'permission_resolved', requestId: 'r', allowed: true } } as never
+      agents.get('a')!.emit(ask)
+      vi.advanceTimersByTime(50_000)
+      agents.get('a')!.emit(answer)
+      vi.advanceTimersByTime(50_000)
+      expect(sent.map((s) => s.featureId)).toEqual(['a'])
+
+      agents.get('a')!.emit(ask)
+      vi.advanceTimersByTime(60_000)
+      expect(sent.map((s) => s.featureId)).toEqual(['a', 'b'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('moves on when the agent holding the slot is deleted', async () => {
+    const { store, manager, add } = setup(1)
+    execFileSync('git', ['init', '-q', store.getProject('p')!.path])
+    add('a')
+    add('b')
+    manager.send('a', 'go')
+    manager.send('b', 'go')
+    await manager.removeFeature('a')
+    await flush()
+    expect(sent.map((s) => s.featureId)).toEqual(['a', 'b'])
   })
 })
 

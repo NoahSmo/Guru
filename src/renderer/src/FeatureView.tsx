@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { FileTarget } from '../../shared/filePaths'
@@ -39,7 +39,8 @@ import { attachTerminal, closeTerminal, fitTerminal, openTerminal, useCliTab, ty
 import { DEFAULT_ACCOUNT } from '../../shared/accounts'
 import { agentTasks } from '../../shared/splitWork'
 import { TemplateChips } from './TemplatesDialog'
-import { buildTranscript, followUp, groupTools, toolState, toolSummary, type Block, type Item, type ToolItem, type Todo } from './transcript'
+import { buildTranscript, followUp, groupTools, sameBlock, toolState, toolSummary, type Block, type Item, type ToolItem, type Todo } from './transcript'
+import { useStream, useStreaming } from './streams'
 import { toMessageAttachments, useAttachments } from './useAttachments'
 
 /** Where a search across conversations leads: an entry of the transcript, and the text found in it. */
@@ -53,7 +54,6 @@ interface Props {
   feature: Feature
   project: Project | undefined
   events: StoredEvent[]
-  stream: string
   /** Work still running in the background, which a finished turn does not mean is over. */
   background: BackgroundTask[]
   /** Null until the worktree's status has been read. */
@@ -74,6 +74,14 @@ interface Props {
   /** Opens the dialog starting a new agent from this one's work. */
   onContinue(): void
 }
+
+/** Entries of a long conversation shown at first, and added each time the reader nears the top. */
+const PAGE = 120
+/** How near the top, in pixels, brings earlier entries. */
+const NEAR_TOP = 600
+
+/** Shows what folded calls hold, for the search to find it; otherwise only once unfolded. */
+const Unfolded = createContext(false)
 
 /** "45s", "3m 05s", "1h 02m". */
 function elapsed(ms: number): string {
@@ -106,7 +114,6 @@ export function FeatureView({
   feature,
   project,
   events,
-  stream,
   background,
   git,
   onShowChanges,
@@ -121,6 +128,7 @@ export function FeatureView({
 }: Props) {
   const t = useT()
   const lang = useLang()
+  const streaming = useStreaming(feature.id)
   const { items, todos } = useMemo(() => buildTranscript(events, t, lang), [events, t, lang])
   const blocks: Block[] = useMemo(() => groupTools(items), [items])
   const artifacts = useMemo(() => collectArtifacts(items), [items])
@@ -155,7 +163,8 @@ export function FeatureView({
   }, [feature.id, query === null])
   useEffect(() => setCommandIndex(0), [query])
   /** Changes with the transcript, to find the matches again; the stream is not part of `items`. */
-  const searchRevision = useMemo(() => ({}), [items, stream])
+  const searchedStream = useStream(finding ? feature.id : null)
+  const searchRevision = useMemo(() => ({}), [items, searchedStream])
   useEffect(() => saveDraft(feature.id, draft), [feature.id, draft])
   useLayoutEffect(() => {
     if (!caretAtEnd.current || !box.current) return
@@ -163,7 +172,11 @@ export function FeatureView({
     box.current.setSelectionRange(draft.length, draft.length)
   }, [draft])
   useEffect(() => {
-    const open = () => setFinding(true)
+    const open = () => {
+      const el = scroller.current
+      if (el) hold.current = el.scrollHeight - el.scrollTop
+      setFinding(true)
+    }
     window.addEventListener('guru:find', open)
     return () => window.removeEventListener('guru:find', open)
   }, [])
@@ -172,11 +185,34 @@ export function FeatureView({
   /** Scrolled away from the newest output: offers a way back. */
   const [away, setAway] = useState(false)
 
-  // Follow new output only while the user is already at the bottom.
+  /** First entry shown, once the conversation is loaded: a long one is not rendered whole. */
+  const [from, setFrom] = useState<number | null>(null)
+  // A search looks through everything.
+  const first = finding ? 0 : (from ?? Math.max(0, blocks.length - PAGE))
+  /** Distance to the end to keep while earlier entries come in above. */
+  const hold = useRef<number | null>(null)
+  const showFrom = (index: number) => {
+    const el = scroller.current
+    if (el) hold.current = el.scrollHeight - el.scrollTop
+    setFrom(index)
+  }
   useEffect(() => {
+    if (!blocks.length) return
+    // Followed for long, a conversation lets go of its oldest entries again.
+    if (from === null || (pinned.current && !finding && blocks.length - from > 2 * PAGE)) setFrom(Math.max(0, blocks.length - PAGE))
+  }, [blocks.length, from, finding])
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && hold.current !== null && !pinned.current) el.scrollTop = el.scrollHeight - hold.current
+    hold.current = null
+  }, [first])
+
+  // Follow new output only while the user is already at the bottom.
+  const follow = useCallback(() => {
     const el = scroller.current
     if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [items, stream])
+  }, [])
+  useEffect(follow, [items, streaming, first])
 
   const busy = feature.status === 'working' || feature.status === 'waiting' || feature.status === 'queued'
 
@@ -270,6 +306,8 @@ export function FeatureView({
   }
 
   const cliTab = useCliTab(feature.id)
+  // Back from the CLI, the conversation is mounted anew.
+  useEffect(follow, [cliTab])
   const [cliError, setCliError] = useState<string | null>(null)
   const working = feature.status === 'working' || feature.status === 'waiting'
 
@@ -278,8 +316,10 @@ export function FeatureView({
     openTerminal({ featureId: feature.id }, undefined, true).catch((err) => setCliError(t.terminal.failed(cleanError(err))))
   }
 
-  const respond = (requestId: string, decision: PermissionDecision) =>
-    void window.api.respondPermission(feature.id, requestId, decision)
+  const respond = useCallback(
+    (requestId: string, decision: PermissionDecision) => void window.api.respondPermission(feature.id, requestId, decision),
+    [feature.id]
+  )
 
   return (
     <div className="feature">
@@ -378,6 +418,8 @@ export function FeatureView({
             revision={searchRevision}
             start={landing ?? undefined}
             onClose={() => {
+              // Back to the newest entries, unless the search led to an earlier one.
+              if (!pinned.current) showFrom(0)
               setFinding(false)
               setLanding(null)
             }}
@@ -391,33 +433,22 @@ export function FeatureView({
             const el = e.currentTarget
             pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
             setAway(!pinned.current)
+            if (first > 0 && el.scrollTop < NEAR_TOP) showFrom(Math.max(0, first - PAGE))
           }}
           role="log"
           aria-label={t.feature.conversation}
         >
           <FileLinksProvider feature={feature} revision={busy} onOpen={onOpenFile}>
             <div className="transcript-inner">
-              {items.length === 0 && !stream && <p className="transcript-empty">{t.feature.sendFirst}</p>}
-              {blocks.map((block) =>
-                block.type === 'tools' ? (
-                  <ToolRun key={block.seq} tools={block.tools}>
-                    <ToolCluster tools={block.tools} />
-                  </ToolRun>
-                ) : block.type === 'tool' ? (
-                  <ToolRun key={block.seq} tools={[block]}>
-                    <TranscriptItem item={block} featureId={feature.id} onRespond={respond} />
-                  </ToolRun>
-                ) : (
-                  <TranscriptItem key={block.seq} item={block} featureId={feature.id} onRespond={respond} />
-                )
-              )}
-              {stream && (
-                <div className="msg assistant">
-                  <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>{stream}</Markdown>
-                </div>
-              )}
-              {feature.status === 'working' && !stream && <div className="thinking">{t.feature.working}</div>}
-              {next && !stream && (
+              {items.length === 0 && !streaming && <p className="transcript-empty">{t.feature.sendFirst}</p>}
+              <Unfolded value={finding}>
+                {blocks.slice(first).map((block) => (
+                  <TranscriptBlock key={block.seq} block={block} featureId={feature.id} onRespond={respond} />
+                ))}
+              </Unfolded>
+              {streaming && <StreamedMessage featureId={feature.id} onGrow={follow} />}
+              {feature.status === 'working' && !streaming && <div className="thinking">{t.feature.working}</div>}
+              {next && !streaming && (
                 <div className="follow-up">
                   {next.login && loginState !== 'done' && (
                     <button className="primary" disabled={loginState === 'waiting'} title={t.feature.reconnectHint} onClick={() => void signIn()}>
@@ -586,6 +617,52 @@ function ToolRun({ tools, children }: { tools: ToolItem[]; children: ReactNode }
   )
 }
 
+/** The message being written. */
+function StreamedMessage({ featureId, onGrow }: { featureId: string; onGrow(): void }) {
+  const text = useStream(featureId)
+  useLayoutEffect(onGrow, [text])
+  return (
+    <div className="msg assistant">
+      <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>{text}</Markdown>
+    </div>
+  )
+}
+
+interface BlockProps {
+  block: Block
+  featureId: string
+  onRespond(requestId: string, decision: PermissionDecision): void
+}
+
+/** An entry of the conversation, rendered again only when what it shows changed. */
+const TranscriptBlock = memo(
+  function TranscriptBlock({ block, featureId, onRespond }: BlockProps) {
+    if (block.type === 'tools') {
+      return (
+        <ToolRun tools={block.tools}>
+          <ToolCluster tools={block.tools} />
+        </ToolRun>
+      )
+    }
+    const item = <TranscriptItem item={block} featureId={featureId} onRespond={onRespond} />
+    return block.type === 'tool' ? <ToolRun tools={[block]}>{item}</ToolRun> : item
+  },
+  (a, b) => a.featureId === b.featureId && a.onRespond === b.onRespond && sameBlock(a.block, b.block)
+)
+
+/** A folded block whose content is only built once unfolded: tool calls can hold megabytes of text. */
+function Fold({ className, summary, children, onContextMenu }: { className: string; summary: ReactNode; children(): ReactNode; onContextMenu?(e: MouseEvent): void }) {
+  const unfolded = useContext(Unfolded)
+  const [opened, setOpened] = useState(false)
+  return (
+    <details className={className} onContextMenu={onContextMenu} onToggle={(e) => e.target === e.currentTarget && e.currentTarget.open && setOpened(true)}>
+      {/* On click as well: the toggle event comes after the empty block was painted. */}
+      <summary onClick={() => setOpened(true)}>{summary}</summary>
+      {(opened || unfolded) && children()}
+    </details>
+  )
+}
+
 /** Two or more tool calls in a row, folded to one line: what ran, and whether anything is running or failed. */
 function ToolCluster({ tools }: { tools: ToolItem[] }) {
   const t = useT()
@@ -594,22 +671,28 @@ function ToolCluster({ tools }: { tools: ToolItem[] }) {
   const failed = states.filter((s) => s === 'failed').length
   const names = [...new Set(tools.map((x) => x.name))]
   return (
-    <details className={`tool-cluster${failed ? ' failed' : ''}`}>
-      <summary>
-        <span className={`tool-glyph ${running ? 'running' : failed ? 'failed' : 'done'}`} aria-hidden="true">
-          {!running && (failed ? <Icon name="close" size={11} /> : <Icon name="check" size={11} />)}
-        </span>
-        <span className="tool-cluster-count">{t.feature.toolCalls(tools.length)}</span>
-        <span className="tool-summary">{names.join(', ')}</span>
-        {running > 0 && <span className="tool-state">{t.feature.toolsRunning(running)}</span>}
-        {failed > 0 && <span className="tool-state failed">{t.feature.toolsFailed(failed)}</span>}
-      </summary>
-      <div className="tool-cluster-body">
-        {tools.map((tool) => (
-          <TranscriptItem key={tool.seq} item={tool} featureId="" onRespond={() => {}} />
-        ))}
-      </div>
-    </details>
+    <Fold
+      className={`tool-cluster${failed ? ' failed' : ''}`}
+      summary={
+        <>
+          <span className={`tool-glyph ${running ? 'running' : failed ? 'failed' : 'done'}`} aria-hidden="true">
+            {!running && (failed ? <Icon name="close" size={11} /> : <Icon name="check" size={11} />)}
+          </span>
+          <span className="tool-cluster-count">{t.feature.toolCalls(tools.length)}</span>
+          <span className="tool-summary">{names.join(', ')}</span>
+          {running > 0 && <span className="tool-state">{t.feature.toolsRunning(running)}</span>}
+          {failed > 0 && <span className="tool-state failed">{t.feature.toolsFailed(failed)}</span>}
+        </>
+      }
+    >
+      {() => (
+        <div className="tool-cluster-body">
+          {tools.map((tool) => (
+            <TranscriptItem key={tool.seq} item={tool} featureId="" onRespond={() => {}} />
+          ))}
+        </div>
+      )}
+    </Fold>
   )
 }
 
@@ -689,7 +772,7 @@ function TranscriptItem({
     case 'tool': {
       const tasks = agentTasks(item.name, item.input)
       return (
-        <details
+        <Fold
           className={`tool${item.result?.isError ? ' failed' : ''}`}
           onContextMenu={(e) =>
             copyMenu(e, [
@@ -697,17 +780,23 @@ function TranscriptItem({
               { label: 'output', text: item.result?.content ?? '' }
             ])
           }
+          summary={
+            <>
+              <ToolGlyph tool={item} />
+              <span className="tool-name">{tasks.length ? t.permission.createAgents(tasks.length) : item.name}</span>
+              <FileText className="tool-summary" text={toolSummary(item.input, item.name)} />
+              {!item.result && <span className="tool-state">{item.orphaned ? t.feature.noResult : t.feature.running}</span>}
+              {item.result?.isError && <span className="tool-state">{t.feature.failed}</span>}
+            </>
+          }
         >
-          <summary>
-            <ToolGlyph tool={item} />
-            <span className="tool-name">{tasks.length ? t.permission.createAgents(tasks.length) : item.name}</span>
-            <FileText className="tool-summary" text={toolSummary(item.input, item.name)} />
-            {!item.result && <span className="tool-state">{item.orphaned ? t.feature.noResult : t.feature.running}</span>}
-            {item.result?.isError && <span className="tool-state">{t.feature.failed}</span>}
-          </summary>
-          <pre>{JSON.stringify(item.input, null, 2)}</pre>
-          {item.result && <pre className="tool-result">{item.result.content || t.feature.noOutput}</pre>}
-        </details>
+          {() => (
+            <>
+              <pre>{JSON.stringify(item.input, null, 2)}</pre>
+              {item.result && <pre className="tool-result">{item.result.content || t.feature.noOutput}</pre>}
+            </>
+          )}
+        </Fold>
       )
     }
     case 'permission':

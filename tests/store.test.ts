@@ -23,6 +23,8 @@ describe('project accounts', () => {
     const store = new Store(':memory:')
     store.insertProject(project)
     expect(store.getProject('p')?.accountIds).toEqual([])
+    store.insertProject({ ...project, id: 'q', path: '/q', accountIds: ['work'] })
+    expect(store.getProject('q')?.accountIds).toEqual(['work'])
     store.updateProject({ ...project, accountIds: ['default', 'work'] })
     expect(store.getProject('p')?.accountIds).toEqual(['default', 'work'])
   })
