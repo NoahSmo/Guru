@@ -102,6 +102,7 @@ import {
 } from './updater'
 import { namedFolder } from './legacyPaths'
 import { Store } from './store'
+import { batchStreams } from './streamBatch'
 import { Terminals } from './terminals'
 
 /**
@@ -1159,7 +1160,7 @@ void app.whenReady().then(() => {
     feature: (f) => send('feature', f),
     featureRemoved: (id) => send('feature:removed', id),
     projectRemoved: (id) => send('project:removed', id),
-    stream: (id, text) => send('stream', id, text),
+    stream: batchStreams((id, text) => send('stream', id, text)),
     backgroundTasks: (id, tasks) => send('background', id, tasks),
     attention: (f) => {
       notify(f)
@@ -1177,6 +1178,8 @@ void app.whenReady().then(() => {
   applyAppIcon(APP_ICONS.includes(storedIcon) ? storedIcon : APP_ICONS[0], true)
   registerIpc()
   createWindow()
+  // Those the last session left waiting.
+  manager.startQueued()
   void pollUsage()
   setInterval(() => void pollUsage(), USAGE_POLL_MS)
   setTimeout(() => void refreshUpdate(), 5000)

@@ -1,9 +1,17 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { ContextUsage } from '../shared/context'
 import { messageMatcher } from '../shared/messageSearch'
-import { AGENT_EFFORTS, AGENT_MODELS, DEFAULT_AGENT_MODEL, DEFAULT_QA, PROJECT_COLORS, type AgentEffort, type AgentModel, type Feature, type LaunchCommand, type LinearLabel, type LinearProjectLink, type MessageHit, type Project, type QaConfig, type QaRun, type PromptTemplate, type StoredEvent, type TurnCost, type UiEvent } from '../shared/types'
+import { AGENT_EFFORTS, AGENT_MODELS, DEFAULT_AGENT_MODEL, DEFAULT_QA, PROJECT_COLORS, type AgentEffort, type AgentModel, type Feature, type ImageInput, type LaunchCommand, type LinearLabel, type LinearProjectLink, type MessageHit, type Project, type QaConfig, type QaRun, type PromptTemplate, type StoredEvent, type TurnCost, type UiEvent } from '../shared/types'
 
 type Row = Record<string, unknown>
+
+/** A message held back until an agent slot frees up. */
+export interface PendingMessage {
+  text: string
+  images: ImageInput[]
+  /** When the agent last did anything, to tell at dispatch time whether its cache is gone. */
+  idleSince: number | null
+}
 
 /** Labels a project maps to; databases from before several were allowed hold a single one in two plain columns. */
 function linearLabelsOf(r: Row): LinearLabel[] {
@@ -170,6 +178,11 @@ export class Store {
         subagent_tokens INTEGER,
         compaction INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS queue (
+        feature_id TEXT PRIMARY KEY,
+        place INTEGER NOT NULL,
+        messages TEXT NOT NULL
+      );
     `)
     this.addColumns('features', [
       'account_id TEXT',
@@ -251,8 +264,8 @@ export class Store {
 
   insertProject(p: Project): void {
     this.db
-      .prepare('INSERT INTO projects (id, name, path, color, image, linear_labels, linear_projects, worktrees, pull_branch, connectors) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(p.id, p.name, p.path, p.color, p.image ?? null, JSON.stringify(p.linearLabels), JSON.stringify(p.linearProjects), p.worktrees ? 1 : 0, p.pullBranch ?? null, p.connectors === false ? 0 : 1)
+      .prepare('INSERT INTO projects (id, name, path, color, image, linear_labels, linear_projects, worktrees, pull_branch, account_ids, connectors) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(p.id, p.name, p.path, p.color, p.image ?? null, JSON.stringify(p.linearLabels), JSON.stringify(p.linearProjects), p.worktrees ? 1 : 0, p.pullBranch ?? null, JSON.stringify(p.accountIds), p.connectors === false ? 0 : 1)
   }
 
   updateProject(p: Project): void {
@@ -352,6 +365,33 @@ export class Store {
 
   setContextUsage(featureId: string, snapshot: { usage: ContextUsage; at: number }): void {
     this.db.prepare('UPDATE features SET context_usage = ? WHERE id = ?').run(JSON.stringify(snapshot), featureId)
+  }
+
+  /** Agents waiting for a slot with what they were sent, first in line first. */
+  loadQueue(): Map<string, PendingMessage[]> {
+    const queue = new Map<string, PendingMessage[]>()
+    for (const row of this.db.prepare('SELECT feature_id, messages FROM queue ORDER BY place').all() as Row[]) {
+      try {
+        queue.set(row.feature_id as string, JSON.parse(row.messages as string) as PendingMessage[])
+      } catch {
+        // Unreadable: that agent is not queued any more.
+      }
+    }
+    return queue
+  }
+
+  saveQueue(queue: Map<string, PendingMessage[]>): void {
+    this.db.exec('BEGIN')
+    try {
+      this.db.exec('DELETE FROM queue')
+      const insert = this.db.prepare('INSERT INTO queue (feature_id, place, messages) VALUES (?, ?, ?)')
+      let place = 0
+      for (const [featureId, messages] of queue) insert.run(featureId, place++, JSON.stringify(messages))
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
   }
 
   /** Deletes an agent and its history. What it cost stays, under its title. */

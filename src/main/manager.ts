@@ -23,7 +23,6 @@ import {
   type AgentTurn,
   type CommitAction,
   type HandoffDraft,
-  type ImageInput,
   type LaunchCommand,
   type LinearIssue,
   type MessageAttachments,
@@ -64,7 +63,7 @@ import { changesSince, commitChanges, commitOp, gitStatus, hasLanded, isPushed, 
 import type { LinearClient } from './linear'
 import type { ContextSnapshot } from '../shared/context'
 import { baseBranch, createPullRequest, failedChecks, mergePullRequest, pullRequestStatus } from './pullRequest'
-import type { Store } from './store'
+import type { PendingMessage, Store } from './store'
 import { applyChanges, captureChanges, discardTrash, listTrash, readMeta, saveToTrash } from './trash'
 import { addWorktreeOnBranch, createWorktree, fetchRemotes, git, removeWorktree, repoState, type Worktree } from './worktree'
 
@@ -83,13 +82,8 @@ const UNKNOWN_RESET_MS = 5 * 60 * 1000
 /** Timers stand still while the computer sleeps: the clock is checked at least this often. */
 const LIMIT_CHECK_MS = 30_000
 
-/** A message held back until an agent slot frees up. */
-interface PendingMessage {
-  text: string
-  images: ImageInput[]
-  /** When the agent last did anything, to tell at dispatch time whether its cache is gone. */
-  idleSince: number | null
-}
+/** An agent left without an answer this long gives its slot up: quick answers never let more agents in. */
+const GIVE_UP_SLOT_MS = 60_000
 
 /** The renderer downsizes avatars to a small PNG; anything else, or anything bulky, is dropped. */
 const MAX_IMAGE_CHARS = 200_000
@@ -126,6 +120,8 @@ export class Manager {
   private sessions = new Map<string, AgentSession>()
   /** Messages of agents waiting for a slot, oldest agent first. */
   private queue = new Map<string, PendingMessage[]>()
+  /** Agents waiting for an answer: the timer until they give their slot up, null once they have. */
+  private waiting = new Map<string, ReturnType<typeof setTimeout> | null>()
   private warnedWindows = new Set<string>()
   private windows = new Map<string, UsageWindow>()
   /**
@@ -157,7 +153,11 @@ export class Manager {
     private readonly sink: ManagerSink
   ) {
     // No agent process survives an app restart: anything left mid-turn is idle now.
+    // Queued agents keep their place, and go once `startQueued` is called.
+    const queue = store.loadQueue()
+    for (const [id, messages] of queue) if (store.getFeature(id)?.status === 'queued') this.queue.set(id, messages)
     for (const f of store.listFeatures()) {
+      if (this.queue.has(f.id)) continue
       if (isActive(f) || f.status === 'queued') {
         // Nobody is left to receive an answer to the questions that turn was asking.
         for (const requestId of this.openPermissionRequests(f.id)) {
@@ -183,8 +183,9 @@ export class Manager {
     return { ...feature, queuePosition: place === -1 ? null : place + 1, pr: this.pullRequests.get(feature.id)?.status }
   }
 
-  /** The queue changed: every queued agent may have a new place. */
-  private republishQueue(): void {
+  /** The queue changed: it is kept for the next start, and every queued agent may have a new place. */
+  private queueChanged(): void {
+    this.store.saveQueue(this.queue)
     for (const id of this.queue.keys()) {
       const feature = this.store.getFeature(id)
       if (feature) this.sink.feature(this.view(feature))
@@ -256,7 +257,7 @@ export class Manager {
     if (!messages) return
     const rest = [...this.queue].filter(([id]) => id !== featureId)
     this.queue = new Map([[featureId, messages], ...rest])
-    this.republishQueue()
+    this.queueChanged()
   }
 
   turnCosts(): TurnCost[] {
@@ -717,7 +718,7 @@ export class Manager {
       this.record(featureId, { kind: 'notice', notice: { code: 'queued', maxRunning: this.maxRunning() } })
     }
     this.patch(featureId, { status: 'queued' })
-    this.republishQueue()
+    this.queueChanged()
   }
 
   private async snapshotTurn(featureId: string): Promise<void> {
@@ -738,23 +739,43 @@ export class Manager {
 
   /** Starts queued agents while slots are free; called whenever one may have freed up. */
   startQueued(): void {
+    // Agents stopped by the app closing free their slots: the queue is for the next start.
+    if (this.closing) return
+    let changed = false
     for (const [featureId, messages] of this.queue) {
-      if (!this.hasFreeSlot()) return
+      if (!this.hasFreeSlot()) break
       const feature = this.store.getFeature(featureId)
       // Behind a limit that holds every account its project may use: the next ones may be luckier.
       if (feature && this.isLimited(feature)) continue
       this.queue.delete(featureId)
+      changed = true
       if (!feature) continue
       this.patch(featureId, { status: 'working' })
       this.dispatch(feature, messages)
       void this.snapshotTurn(featureId)
     }
-    this.republishQueue()
+    if (changed) this.queueChanged()
   }
 
   private hasFreeSlot(): boolean {
     const max = this.maxRunning()
-    return max <= 0 || this.store.listFeatures().filter(isActive).length < max
+    const holdsSlot = (f: Feature) => isActive(f) && this.waiting.get(f.id) !== null
+    return max <= 0 || this.store.listFeatures().filter(holdsSlot).length < max
+  }
+
+  /** An agent nobody answers uses nothing: after a while, its slot goes to the next in line. */
+  private trackWaiting({ id, status }: Feature): void {
+    const timer = this.waiting.get(id)
+    if (timer) clearTimeout(timer)
+    this.waiting.delete(id)
+    if (status !== 'waiting') return
+    this.waiting.set(
+      id,
+      setTimeout(() => {
+        this.waiting.set(id, null)
+        this.startQueued()
+      }, GIVE_UP_SLOT_MS)
+    )
   }
 
   /** `switched`: the conversation was just copied to another account, whose prompt cache has none of it. */
@@ -808,7 +829,7 @@ export class Manager {
     if (this.queue.delete(featureId)) {
       // Never sent: the agent knows nothing of these messages.
       this.record(featureId, { kind: 'result', isError: false, interrupted: true, text: '', turnCostUsd: 0 })
-      this.republishQueue()
+      this.queueChanged()
       return
     }
     await this.sessions.get(featureId)?.interrupt()
@@ -857,7 +878,7 @@ export class Manager {
     const project = this.store.getProject(feature.projectId)
     this.sessions.get(featureId)?.close()
     this.sessions.delete(featureId)
-    if (this.queue.delete(featureId)) this.republishQueue()
+    if (this.queue.delete(featureId)) this.queueChanged()
     // The project folder is the user's own: only a worktree made for the agent goes with it.
     if (project && !worksInPlace(feature, project)) {
       // Whatever was not committed would be lost with the worktree: it is kept for a few days.
@@ -867,7 +888,12 @@ export class Manager {
     removeAttachments(this.attachmentsDir(featureId))
     this.store.deleteFeature(featureId)
     this.pullRequests.delete(featureId)
+    const timer = this.waiting.get(featureId)
+    if (timer) clearTimeout(timer)
+    this.waiting.delete(featureId)
     this.sink.featureRemoved(featureId)
+    // It may have held a slot.
+    this.startQueued()
   }
 
   trashList(): Promise<TrashEntry[]> {
@@ -1033,8 +1059,12 @@ export class Manager {
     return removed
   }
 
+  private closing = false
+
   shutdown(): void {
+    this.closing = true
     for (const { timer } of this.limits.values()) clearTimeout(timer)
+    for (const timer of this.waiting.values()) if (timer) clearTimeout(timer)
     for (const session of this.sessions.values()) session.close()
     this.sessions.clear()
   }
@@ -1296,6 +1326,7 @@ export class Manager {
     const after: Feature = { ...before, ...patch, updatedAt: Date.now() }
     this.store.updateFeature(after)
     this.sink.feature(this.view(after))
+    if (after.status !== before.status) this.trackWaiting(after)
     if (after.status !== before.status && needsAttention(after.status)) this.sink.attention(after)
     // Deferred: the turn that just ended may still be recording its own events.
     if (isActive(before) && !isActive(after) && this.queue.size) queueMicrotask(() => this.startQueued())

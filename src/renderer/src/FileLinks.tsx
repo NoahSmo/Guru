@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Components } from 'react-markdown'
 import { fileIndex, findFile, type FileTarget } from '../../shared/filePaths'
 import type { Feature } from '../../shared/types'
@@ -33,7 +33,13 @@ export function FileLinksProvider({ feature, revision, onOpen, children }: Provi
     }
   }, [feature.id, revision])
   const index = useMemo(() => fileIndex(paths), [paths])
-  const links = useMemo(() => ({ find: (text: string) => findFile(text, index, feature.worktreePath), open: onOpen }), [index, feature.worktreePath, onOpen])
+  // A new callback at every render must not render every file name again.
+  const latest = useRef(onOpen)
+  latest.current = onOpen
+  const links = useMemo(
+    () => ({ find: (text: string) => findFile(text, index, feature.worktreePath), open: (target: FileTarget) => latest.current(target) }),
+    [index, feature.worktreePath]
+  )
   return <Context.Provider value={links}>{children}</Context.Provider>
 }
 

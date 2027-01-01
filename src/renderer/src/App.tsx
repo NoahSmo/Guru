@@ -27,6 +27,7 @@ import { ProjectDialog } from './ProjectDialog'
 import { ProjectRail } from './ProjectRail'
 import { useRailLayout } from './useRailLayout'
 import { Sidebar } from './Sidebar'
+import { setStream } from './streams'
 import { StatusBar } from './StatusBar'
 import { TemplatesDialog } from './TemplatesDialog'
 import { TerminalPanel } from './TerminalPanel'
@@ -42,6 +43,7 @@ import { useResize } from './useResize'
 
 /** Stable empty list, so features without background work do not re-render on every update. */
 const NO_TASKS: BackgroundTask[] = []
+const NO_EVENTS: StoredEvent[] = []
 const SIDEBAR_WIDTH = 64 + 300
 /** Room the conversation keeps when the editor is dragged wide. */
 const MIN_CHAT_WIDTH = 340
@@ -86,7 +88,6 @@ export function App() {
   const [selected, setSelected] = useState<Record<string, string>>({})
   const [events, setEvents] = useState<Record<string, StoredEvent[]>>({})
   const [background, setBackground] = useState<Record<string, BackgroundTask[]>>({})
-  const [streams, setStreams] = useState<Record<string, string>>({})
   const [linear, setLinear] = useState<LinearStatus>({ connected: false })
   const [sentry, setSentry] = useState<SentryStatus>({ connected: false })
   const [issueSource, setIssueSource] = usePersisted<IssueSource>('issue-source', 'linear', ISSUE_SOURCES)
@@ -279,7 +280,7 @@ export function App() {
           return { ...all, [ev.featureId]: [...list, ev] }
         })
       ),
-      window.api.onStream((id, text) => setStreams((s) => ({ ...s, [id]: text }))),
+      window.api.onStream(setStream),
       window.api.onBackgroundTasks((id, tasks) => setBackground((b) => ({ ...b, [id]: tasks })))
     ]
     return () => offs.forEach((off) => off())
@@ -631,8 +632,7 @@ export function App() {
                   key={feature.id}
                   feature={feature}
                   project={project}
-                  events={events[feature.id] ?? []}
-                  stream={streams[feature.id] ?? ''}
+                  events={events[feature.id] ?? NO_EVENTS}
                   background={background[feature.id] ?? NO_TASKS}
                   git={git}
                   onShowChanges={() => {

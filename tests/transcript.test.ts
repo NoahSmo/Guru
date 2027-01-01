@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTranscript, followUp, groupTools, pendingRequest, toolState, toolSummary, type Item } from '../src/renderer/src/transcript'
+import { buildTranscript, followUp, groupTools, pendingRequest, sameBlock, toolState, toolSummary, type Item } from '../src/renderer/src/transcript'
 import { DICTS } from '../src/shared/i18n'
 import { CREATE_AGENTS_TOOL } from '../src/shared/splitWork'
 import type { StoredEvent, UiEvent } from '../src/shared/types'
@@ -245,5 +245,26 @@ describe('followUp', () => {
   it('does not retry a message without its attachments, nor double the button of a paused turn', () => {
     expect(after({ ...user, images: [{} as never] }, result(true))).toEqual({ retry: null, login: false })
     expect(after(user, { kind: 'notice', notice: { code: 'turn_paused', tokens: 1, requests: 1 } }, result(false))).toBeNull()
+  })
+})
+
+describe('sameBlock', () => {
+  const events: UiEvent[] = [
+    { kind: 'user', text: 'look' },
+    { kind: 'tool_use', toolUseId: 't1', name: 'Bash', input: { command: 'ls' } },
+    { kind: 'tool_use', toolUseId: 't2', name: 'Read', input: { file_path: 'a.ts' } },
+    { kind: 'assistant_text', text: 'done' }
+  ]
+  const stored = journal([...events, { kind: 'tool_result', toolUseId: 't2', content: 'file', isError: false }])
+  const blocks = (count: number) => groupTools(build(stored.slice(0, count)).items)
+
+  it('finds a transcript built twice from the same events unchanged', () => {
+    const again = blocks(5)
+    expect(blocks(5).map((block, i) => sameBlock(block, again[i]))).toEqual([true, true, true])
+  })
+
+  it('tells the tool calls that got their result apart, and nothing else', () => {
+    const after = blocks(5)
+    expect(blocks(4).map((block, i) => sameBlock(block, after[i]))).toEqual([true, false, true])
   })
 })
